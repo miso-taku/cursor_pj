@@ -1,0 +1,173 @@
+# ドメイン駆動設計 (DDD) ルール
+
+## 基本原則
+
+### 1. ユビキタス言語の使用
+- ドメイン専門家と共有する用語を使用する
+- 技術的な用語（データベース、HTTP等）はドメインレイヤーでは避ける
+- 一貫した命名規則を維持する
+
+### 2. レイヤーの分離
+```
+application/  - アプリケーション層（ユースケース）
+domain/       - ドメイン層（ビジネスロジック）
+infrastructure/ - インフラストラクチャ層（技術実装）
+presentation/ - プレゼンテーション層（UI）
+```
+
+### 3. ドメインモデルの構成要素
+
+#### エンティティ
+- 識別子を持ち、時間を通じて同一性を保つ
+- メソッドで状態を変更する
+- 例: User, Order, Product
+
+```typescript
+// 良い例
+class User {
+  private constructor(
+    public readonly id: UserId,
+    private name: string,
+    private email: Email
+  ) {}
+  
+  static create(name: string, email: string): User {
+    return new User(
+      UserId.generate(),
+      name,
+      Email.create(email)
+    );
+  }
+  
+  changeEmail(newEmail: string): void {
+    this.email = Email.create(newEmail);
+  }
+}
+```
+
+#### 値オブジェクト
+- 識別子を持たない
+- イミュータブル
+- 値の等価性で比較する
+- 例: Email, Money, Address
+
+```typescript
+// 良い例
+class Email {
+  private constructor(private readonly value: string) {
+    if (!this.isValid(value)) {
+      throw new Error('Invalid email');
+    }
+  }
+  
+  static create(value: string): Email {
+    return new Email(value);
+  }
+  
+  toString(): string {
+    return this.value;
+  }
+  
+  private isValid(email: string): boolean {
+    // 検証ロジック
+  }
+}
+```
+
+#### ドメインサービス
+- エンティティや値オブジェクトに属さない操作
+- ステートレス
+- 単一責任の原則に従う
+
+#### リポジトリ
+- 集約の永続化を担当
+- ドメイン層でインターフェースを定義
+- 実装はインフラストラクチャ層に配置
+
+```typescript
+// ドメイン層
+interface UserRepository {
+  findById(id: UserId): Promise<User>;
+  save(user: User): Promise<void>;
+}
+
+// インフラ層で実装
+class DatabaseUserRepository implements UserRepository {
+  // ...
+}
+```
+
+### 4. 集約
+- 一貫性の境界
+- 外部から集約のIDによってのみアクセス
+- 集約の境界内で整合性を保つ
+- 集約ルートが唯一のエントリーポイント
+
+### 5. ドメインイベント
+- ドメイン内で起こった重要な出来事を表現
+- システムの他の部分への通知に使用
+- 副作用を発生させる可能性のある変更を表現
+
+```typescript
+class OrderPlacedEvent extends DomainEvent {
+  constructor(
+    public readonly orderId: OrderId,
+    public readonly userId: UserId,
+    public readonly items: OrderItem[]
+  ) {
+    super();
+  }
+}
+```
+
+## コーディング規則
+
+### Do's
+1. ドメインロジックはドメインレイヤーに配置
+2. エンティティは自己ドキュメントになるように設計
+3. 不変性を重視（値オブジェクトはイミュータブル）
+4. 防御的プログラミング（入力検証）
+5. 小さな集約を志向
+6. 集約間の参照はIDを使用
+
+### Don'ts
+1. ドメインモデルをアノテーションで汚さない
+2. ドメインモデルにフレームワーク依存を導入しない
+3. ゲッターのみの貧血ドメインモデルを作らない
+4. ロジックをアプリケーションサービスに置かない
+5. 集約間で複雑な関係を作らない
+6. データベースアクセスをドメイン層に置かない
+
+## フォルダ構造の例
+
+```
+src/
+├── application/
+│   ├── services/          # アプリケーションサービス
+│   └── dto/               # データ転送オブジェクト
+├── domain/
+│   ├── entities/          # エンティティ
+│   ├── value-objects/     # 値オブジェクト
+│   ├── services/          # ドメインサービス
+│   ├── repositories/      # リポジトリインターフェース
+│   ├── events/           # ドメインイベント
+│   └── factories/         # ファクトリ
+├── infrastructure/
+│   ├── persistence/       # リポジトリ実装
+│   ├── messaging/        # イベントバス
+│   └── external/         # 外部サービス連携
+└── presentation/
+    ├── controllers/      # APIコントローラー
+    └── views/           # ビュー
+```
+
+## コードレビューチェックリスト
+
+- [ ] ドメインモデルがビジネスルールを表現しているか
+- [ ] 技術的な関心事とドメインの関心事が分離されているか
+- [ ] エンティティが自己完結的でビジネスロジックを含んでいるか
+- [ ] 値オブジェクトがイミュータブルか
+- [ ] アプリケーションサービスが薄く、調整役に徹しているか
+- [ ] リポジトリの実装がドメイン層に依存しているか（依存性逆転）
+- [ ] 集約のサイズが適切か
+- [ ] ユビキタス言語が使用されているか

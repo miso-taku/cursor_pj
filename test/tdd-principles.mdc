@@ -1,0 +1,352 @@
+# テスト駆動開発 (TDD) ルール
+
+## 基本原則
+
+### 1. Red-Green-Refactor サイクル
+
+#### ステップ1: Red（赤）
+- 失敗するテストを最初に書く
+- テストが失敗することを確認する
+- 実装が存在しない状態での意図を示す
+
+#### ステップ2: Green（緑）
+- テストを通す最小限のコードを書く
+- 最速で成功させる
+- コードの品質は気にしない（この段階では）
+
+#### ステップ3: Refactor（リファクタリング）
+- テストが通ったままコードの品質を向上させる
+- 重複を削除し、読みやすさを向上
+- 設計を改善する
+
+### 2. TDD の3つの法則
+
+1. **レッド・ファースト**: 失敗するユニットテストを書くまでは、本番コードを書いてはいけない
+2. **グリーン**: 失敗するテストを通すのに必要な最小限の本番コードのみを書く
+3. **レファクタリング**: 本番コードの重複を排除する
+
+### 3. テストファーストの原理
+
+```typescript
+// テストを先に書く例
+describe('Email validation', () => {
+  it('should throw error for invalid email', () => {
+    expect(() => Email.create('invalid-email')).toThrow();
+  });
+  
+  it('should create valid email', () => {
+    const email = Email.create('test@example.com');
+    expect(email.value).toBe('test@example.com');
+  });
+});
+
+// この後に実装を書く
+class Email {
+  private constructor(private readonly value: string) {
+    if (!this.isValid(value)) {
+      throw new Error('Invalid email');
+    }
+  }
+  
+  static create(value: string): Email {
+    return new Email(value);
+  }
+  
+  private isValid(email: string): boolean {
+    // 実装
+  }
+}
+```
+
+## テストの種類と優先順位
+
+### 1. ユニットテスト（最優先）
+- 単一のクラスやメソッドをテスト
+- 高速で独立性が高い
+- ビジネスロジックの主要部分をカバー
+
+```typescript
+describe('User Entity', () => {
+  it('should create user with valid data', () => {
+    const user = User.create('John Doe', 'john@example.com');
+    expect(user.id).toBeDefined();
+    expect(user.name).toBe('John Doe');
+  });
+  
+  it('should throw error when creating user with invalid email', () => {
+    expect(() => User.create('John Doe', 'invalid-email')).toThrow();
+  });
+});
+```
+
+### 2. インテグレーションテスト
+- 複数のコンポーネントの連携をテスト
+- データベースや外部サービスとの統合
+- ユニットテストより少ないが重要
+
+```typescript
+describe('UserRepository Integration', () => {
+  it('should save and retrieve user', async () => {
+    const repo = new DatabaseUserRepository();
+    const user = User.create('John', 'john@example.com');
+    
+    await repo.save(user);
+    const retrieved = await repo.findById(user.id);
+    
+    expect(retrieved.name).toBe('John');
+  });
+});
+```
+
+### 3. E2E テスト（最少）
+- システム全体の動作をテスト
+- UIからバックエンドまで
+- 時間がかかり保守コストが高い
+
+## テストの書き方
+
+### AAA パターン（Arrange-Act-Assert）
+
+```typescript
+it('should calculate total price correctly', () => {
+  // Arrange（準備）
+  const item1 = new OrderItem('Product A', 100, 2);
+  const item2 = new OrderItem('Product B', 50, 3);
+  const order = new Order();
+  order.addItem(item1);
+  order.addItem(item2);
+  
+  // Act（実行）
+  const total = order.calculateTotal();
+  
+  // Assert（検証）
+  expect(total).toBe(350); // (100*2) + (50*3) = 200 + 150 = 350
+});
+```
+
+### 良いテストの特徴
+
+1. **独立性**: 他のテストに依存しない
+2. **再現性**: 何度実行しても同じ結果
+3. **可読性**: テストの意図が明確
+4. **速さ**: 高速に実行される
+5. **メンテナンス容易性**: 簡単に変更できる
+
+```typescript
+// 良い例: 明確で読みやすい
+it('should add product to shopping cart', () => {
+  const cart = new ShoppingCart();
+  const product = new Product('Book', 100);
+  
+  cart.addItem(product, 2);
+  
+  expect(cart.itemCount()).toBe(2);
+  expect(cart.totalPrice()).toBe(200);
+});
+
+// 悪い例: 複雑で意図が不明瞭
+it('test1', () => {
+  const c = new S();
+  const p = new P('B', 100);
+  c.ai(p, 2);
+  expect(c.ic()).toBe(2);
+});
+```
+
+### テスト命名規則
+
+```typescript
+describe('Email', () => {
+  // 状況_動作_結果 パターン
+  it('should throw error when email is invalid', () => {});
+  it('should accept valid email format', () => {});
+  
+  // または Given-When-Then パターン
+  it('given invalid email, when creating Email, then should throw error', () => {});
+});
+```
+
+## TDD のベストプラクティス
+
+### Do's
+
+1. **小さなサイクルで進める**
+   - 一度に1つずつ、小さくテストを追加
+   - 各サイクルは数分以内に完了
+
+2. **実装詳細ではなく動作をテスト**
+   ```typescript
+   // 良い例: 公開インターフェースをテスト
+   it('should calculate discount', () => {
+     const price = new Price(100);
+     expect(price.applyDiscount(10)).toBe(90);
+   });
+   
+   // 悪い例: 実装詳細をテスト
+   it('should use discountRate field', () => {
+     // 内部フィールドを直接確認
+   });
+   ```
+
+3. **テストをドキュメントとして書く**
+   - コードが読めない人でもテストから意図が分かる
+
+4. **テストから設計を得る**
+   - テストが書きにくい = 設計が悪い
+   - テストのしやすさを考慮して設計
+
+5. **リファクタリングを恐れない**
+   - テストがあるから安心して変更できる
+
+### Don'ts
+
+1. **テストを書かないコードを書かない**
+   - すべての実装コードは少なくとも1つのテストでカバー
+
+2. **遅いテストを書かない**
+   - データベースやネットワークに依存するテストは最小限に
+
+3. **内部実装をテストしない**
+   - プライベートメソッドは直接テストしない
+
+4. **一度に大きすぎる変更をしない**
+   - 小さく、頻繁に、確実に
+
+## テストカバレッジ
+
+### 目標カバレッジ
+- **ドメイン層**: 100%
+- **アプリケーション層**: 80%以上
+- **インフラ層**: 60%以上
+- **全体**: 80%以上
+
+### カバレッジの確認方法
+
+```bash
+# テストカバレッジレポートの生成
+npm run test:coverage
+
+# 特定のディレクトリのみ
+npm run test:coverage src/domain
+```
+
+## DDD + TDD の連携
+
+### ドメイン層のテスト
+
+```typescript
+// domain/entities/User.test.ts
+describe('User Entity', () => {
+  it('should create user with valid input', () => {
+    const user = User.create('John Doe', 'john@example.com');
+    
+    expect(user.id).toBeInstanceOf(UserId);
+    expect(user.name).toBe('John Doe');
+    expect(user.email.value).toBe('john@example.com');
+  });
+  
+  it('should throw error when email is invalid', () => {
+    expect(() => User.create('John', 'invalid')).toThrow();
+  });
+  
+  it('should change email', () => {
+    const user = User.create('John', 'old@example.com');
+    
+    user.changeEmail('new@example.com');
+    
+    expect(user.email.value).toBe('new@example.com');
+  });
+});
+```
+
+### 値オブジェクトのテスト
+
+```typescript
+// domain/value-objects/Money.test.ts
+describe('Money ValueObject', () => {
+  it('should be equal when amount and currency are same', () => {
+    const money1 = Money.create(100, 'JPY');
+    const money2 = Money.create(100, 'JPY');
+    
+    expect(money1.equals(money2)).toBe(true);
+  });
+  
+  it('should add two money values', () => {
+    const money1 = Money.create(100, 'JPY');
+    const money2 = Money.create(50, 'JPY');
+    
+    const result = money1.add(money2);
+    
+    expect(result.amount).toBe(150);
+  });
+  
+  it('should throw error when currency is different', () => {
+    const jpy = Money.create(100, 'JPY');
+    const usd = Money.create(100, 'USD');
+    
+    expect(() => jpy.add(usd)).toThrow();
+  });
+});
+```
+
+## テストの構造
+
+```
+test/
+├── unit/              # ユニットテスト
+│   ├── domain/
+│   │   ├── entities/
+│   │   ├── value-objects/
+│   │   └── services/
+│   └── application/
+├── integration/        # インテグレーションテスト
+│   ├── repositories/
+│   └── external/
+└── e2e/              # E2Eテスト
+    └── scenarios/
+```
+
+## モックとスタブの使用
+
+### モック（Mock）
+- テスト中の実行を検証する
+
+### スタブ（Stub）
+- 固定値を返す
+
+```typescript
+// リポジトリのモック例
+describe('UserService', () => {
+  it('should create user', async () => {
+    const mockRepo = {
+      save: jest.fn(),
+      findById: jest.fn()
+    };
+    const service = new UserService(mockRepo);
+    
+    const user = await service.createUser('John', 'john@example.com');
+    
+    expect(mockRepo.save).toHaveBeenCalledWith(user);
+  });
+});
+```
+
+## TDD チェックリスト
+
+### テストを書く前に
+- [ ] テストの意図が明確か
+- [ ] テストの名前が具体的か
+- [ ] テスト対象が明確か
+
+### テストを書いた後
+- [ ] テストが失敗することを確認したか
+- [ ] テストが成功することを確認したか
+- [ ] リファクタリングが必要か
+- [ ] テストは独立しているか
+- [ ] テストは速いか
+
+### コードレビュー時
+- [ ] すべてのテストが通っているか
+- [ ] テストが実装の意図を表現しているか
+- [ ] テストカバレッジは十分か
+- [ ] テストは保守しやすいか

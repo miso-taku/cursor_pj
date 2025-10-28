@@ -1,0 +1,635 @@
+# 詳細設計書ガイド
+
+## 目的
+
+詳細設計書は、システムの実装に関する具体的な設計情報を記述する文書です。
+開発者がコードを実装する際に必要な情報を明示的に示し、
+一貫性のある実装を可能にします。
+
+## 文書構造
+
+### 1. 概要
+- 機能の目的と背景
+- 関連するユーザーストーリー
+- ビジネス要件の要約
+
+### 2. 設計概要
+- アーキテクチャの選択理由
+- 技術スタックの選定理由
+- 主要な設計判断（DDD準拠）
+
+### 3. ドメインモデル
+- エンティティとその責務
+- 値オブジェクトの定義
+- 集約の境界
+- ドメインサービス
+
+### 4. 実装詳細
+- API の定義（インターフェース）
+- データフロー
+- エラーハンドリング
+- バリデーションルール
+
+### 5. テスト戦略
+- ユニットテストの設計
+- インテグレーションテストの方針
+- テストシナリオ
+
+### 6. 設計図
+- シーケンス図
+- クラス図
+- 状態遷移図
+
+---
+
+## 詳細設計書テンプレート
+
+```markdown
+# [機能名] 詳細設計書
+
+## 1. 概要
+
+### 1.1 目的
+この機能の目的と背景を記述する。
+
+### 1.2 関連ユーザーストーリー
+- US-001: ユーザーは商品を注文できる
+
+### 1.3 スコープ
+- 含まれる範囲: 注文作成、在庫管理
+- 含まれない範囲: 決済処理、配送管理
+
+## 2. 設計概要
+
+### 2.1 アーキテクチャ
+- レイヤードアーキテクチャ採用
+- DDD の原則に準拠
+
+### 2.2 技術選定
+- 言語: TypeScript
+- フレームワーク: NestJS
+- データベース: PostgreSQL
+
+### 2.3 主要な設計判断
+- 注文は集約ルートとして設計
+- 在庫は別の集約として管理
+- 最終整合性を採用
+
+## 3. ドメインモデル
+
+### 3.1 エンティティ
+
+#### Order（注文）
+```typescript
+class Order {
+  private constructor(
+    public readonly id: OrderId,
+    private readonly userId: UserId,
+    private items: OrderItem[],
+    private status: OrderStatus,
+    private readonly createdAt: Date
+  ) {}
+  
+  static create(userId: UserId, items: OrderItem[]): Order {
+    // ビジネスルール: 注文は少なくとも1つのアイテムが必要
+    if (items.length === 0) {
+      throw new Error('Order must have at least one item');
+    }
+    
+    return new Order(
+      OrderId.generate(),
+      userId,
+      items,
+      OrderStatus.PENDING,
+      new Date()
+    );
+  }
+  
+  addItem(product: Product, quantity: number): void {
+    // ビジネスルール: 注文済みの注文には追加できない
+    if (this.status !== OrderStatus.PENDING) {
+      throw new Error('Cannot add item to confirmed order');
+    }
+    
+    this.items.push(new OrderItem(product, quantity));
+  }
+  
+  confirm(): void {
+    // ビジネスルール: 確認された注文の状態を変更
+    if (this.status !== OrderStatus.PENDING) {
+      throw new Error('Order is already confirmed');
+    }
+    
+    this.status = OrderStatus.CONFIRMED;
+    DomainEventBus.publish(new OrderConfirmedEvent(this.id, this.items));
+  }
+}
+```
+
+#### 責務
+- 注文の状態管理
+- 注文アイテムの管理
+- 注文ビジネスルールの適用
+
+### 3.2 値オブジェクト
+
+#### OrderItem（注文アイテム）
+```typescript
+class OrderItem {
+  constructor(
+    public readonly productId: ProductId,
+    public readonly productName: string,
+    public readonly price: Money,
+    public readonly quantity: number
+  ) {
+    if (quantity <= 0) {
+      throw new Error('Quantity must be greater than 0');
+    }
+  }
+  
+  getTotal(): Money {
+    return this.price.multiply(this.quantity);
+  }
+}
+```
+
+#### Money（金額）
+```typescript
+class Money {
+  private constructor(
+    private readonly amount: number,
+    private readonly currency: string
+  ) {}
+  
+  static create(amount: number, currency: string): Money {
+    if (amount < 0) {
+      throw new Error('Amount cannot be negative');
+    }
+    return new Money(amount, currency);
+  }
+  
+  add(other: Money): Money {
+    this.assertSameCurrency(other);
+    return new Money(this.amount + other.amount, this.currency);
+  }
+  
+  private assertSameCurrency(other: Money): void {
+    if (this.currency !== other.currency) {
+      throw new Error('Cannot add different currencies');
+    }
+  }
+}
+```
+
+### 3.3 ドメインサービス
+
+#### OrderService
+```typescript
+class OrderService {
+  constructor(
+    private readonly orderRepository: OrderRepository,
+    private readonly inventoryRepository: InventoryRepository
+  ) {}
+  
+  async createOrder(userId: UserId, items: CreateOrderItem[]): Promise<Order> {
+    // 在庫チェック
+    for (const item of items) {
+      const inventory = await this.inventoryRepository.findByProductId(item.productId);
+      if (!inventory.hasStock(item.quantity)) {
+        throw new InsufficientStockError(item.productId);
+      }
+    }
+    
+    // 注文作成
+    const order = Order.create(userId, items);
+    await this.orderRepository.save(order);
+    
+    return order;
+  }
+}
+```
+
+### 3.4 集約
+
+#### Order Aggregate
+- ルート: Order
+- 境界: Order, OrderItem
+- 外部参照: UserId, ProductId
+- 一貫性: 注文内のアイテムの整合性を保つ
+
+```
+┌─────────────────────────┐
+│      Order (Root)       │
+├─────────────────────────┤
+│ - id: OrderId           │
+│ - userId: UserId        │
+│ - items: OrderItem[]    │
+│ - status: OrderStatus   │
+│ - createdAt: Date       │
+└─────────────────────────┘
+           │
+           │ contains
+           ▼
+┌─────────────────────────┐
+│      OrderItem          │
+├─────────────────────────┤
+│ - productId: ProductId  │
+│ - productName: string   │
+│ - price: Money          │
+│ - quantity: number      │
+└─────────────────────────┘
+```
+
+### 3.5 リポジトリインターフェース
+
+```typescript
+interface OrderRepository {
+  findById(id: OrderId): Promise<Order | null>;
+  findByUserId(userId: UserId): Promise<Order[]>;
+  save(order: Order): Promise<void>;
+  update(order: Order): Promise<void>;
+}
+```
+
+## 4. 実装詳細
+
+### 4.1 API 定義
+
+#### Create Order
+```http
+POST /api/orders
+Content-Type: application/json
+
+{
+  "items": [
+    {
+      "productId": "123",
+      "quantity": 2
+    }
+  ]
+}
+
+Response: 201 Created
+{
+  "orderId": "order-123",
+  "userId": "user-456",
+  "items": [...],
+  "status": "PENDING",
+  "totalAmount": 1000
+}
+```
+
+### 4.2 データフロー
+
+```
+User Request
+    │
+    ▼
+Controller Layer
+    │
+    ▼
+Application Service
+    │
+    ▼
+Domain Service (OrderService)
+    │
+    ├─→ OrderRepository
+    │
+    └─→ InventoryRepository
+    │
+    ▼
+Domain Event Bus
+    │
+    ▼
+Response
+```
+
+### 4.3 エラーハンドリング
+
+#### エラー定義
+```typescript
+class InsufficientStockError extends DomainError {
+  constructor(public readonly productId: ProductId) {
+    super(`Insufficient stock for product ${productId}`);
+  }
+}
+
+class InvalidOrderItemError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+```
+
+#### エラーハンドリング戦略
+- ドメインエラーはドメイン層でthrow
+- アプリケーション層でcatchしてHTTPステータスに変換
+- クライアントには明確なエラーメッセージを返す
+
+```typescript
+@Post('/orders')
+async createOrder(@Body() dto: CreateOrderDto): Promise<OrderResponse> {
+  try {
+    const order = await this.orderService.createOrder(dto);
+    return this.orderMapper.toResponse(order);
+  } catch (error) {
+    if (error instanceof InsufficientStockError) {
+      throw new BadRequestException(error.message);
+    }
+    throw error;
+  }
+}
+```
+
+### 4.4 バリデーションルール
+
+#### 注文のバリデーション
+1. 注文には1つ以上のアイテムが必要
+2. 各アイテムの数量は正の整数
+3. 注文はユーザーに紐づく必要がある
+4. 在庫が不足している場合は注文できない
+
+```typescript
+class OrderValidator {
+  validate(order: Order): void {
+    if (order.items.length === 0) {
+      throw new ValidationError('Order must have at least one item');
+    }
+    
+    for (const item of order.items) {
+      if (item.quantity <= 0) {
+        throw new ValidationError('Quantity must be greater than 0');
+      }
+    }
+  }
+}
+```
+
+## 5. テスト戦略
+
+### 5.1 ユニットテスト
+
+#### テストケース: Order Entity
+```typescript
+describe('Order', () => {
+  describe('create', () => {
+    it('should create order with valid items', () => {
+      const items = [new OrderItem('product-1', 100, 2)];
+      const order = Order.create('user-1', items);
+      
+      expect(order.id).toBeDefined();
+      expect(order.status).toBe(OrderStatus.PENDING);
+    });
+    
+    it('should throw error when items are empty', () => {
+      expect(() => Order.create('user-1', [])).toThrow();
+    });
+  });
+  
+  describe('addItem', () => {
+    it('should add item to pending order', () => {
+      const order = Order.create('user-1', [/* initial items */]);
+      
+      order.addItem(new Product('product-2', 200), 1);
+      
+      expect(order.items.length).toBe(2);
+    });
+    
+    it('should throw error when adding to confirmed order', () => {
+      const order = Order.create('user-1', [/* items */]);
+      order.confirm();
+      
+      expect(() => order.addItem(/* ... */)).toThrow();
+    });
+  });
+});
+```
+
+### 5.2 インテグレーションテスト
+
+#### テストケース: Order Service
+```typescript
+describe('OrderService Integration', () => {
+  it('should create order with sufficient stock', async () => {
+    // Arrange
+    const mockInventory = new MockInventoryRepository();
+    mockInventory.setStock('product-1', 10);
+    
+    const service = new OrderService(mockOrderRepo, mockInventory);
+    const items = [{ productId: 'product-1', quantity: 2 }];
+    
+    // Act
+    const order = await service.createOrder('user-1', items);
+    
+    // Assert
+    expect(order).toBeDefined();
+    expect(mockOrderRepo.savedOrders).toContain(order);
+  });
+  
+  it('should throw error when stock is insufficient', async () => {
+    // Arrange
+    const mockInventory = new MockInventoryRepository();
+    mockInventory.setStock('product-1', 1);
+    
+    const service = new OrderService(mockOrderRepo, mockInventory);
+    const items = [{ productId: 'product-1', quantity: 2 }];
+    
+    // Act & Assert
+    await expect(service.createOrder('user-1', items))
+      .rejects.toThrow(InsufficientStockError);
+  });
+});
+```
+
+### 5.3 テストシナリオ
+
+#### シナリオ: 正常な注文フロー
+1. ユーザーが商品を選択
+2. 在庫が十分にあることを確認
+3. 注文を作成
+4. 注文アイテムが正しく保存される
+5. 注文IDを返す
+
+#### シナリオ: 在庫不足
+1. ユーザーが商品を選択
+2. 在庫が不足している
+3. InsufficientStockErrorをthrow
+4. エラーメッセージを返す
+
+## 6. 設計図
+
+### 6.1 シーケンス図
+
+```
+User → Controller → ApplicationService → OrderService → DomainModel
+                                              │
+                                              ├→ OrderRepository
+                                              └→ InventoryRepository
+```
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Controller
+    participant Service
+    participant OrderService
+    participant InventoryRepo
+    participant OrderRepo
+    
+    User->>Controller: POST /orders
+    Controller->>Service: createOrder(dto)
+    Service->>OrderService: createOrder(userId, items)
+    
+    loop For each item
+        OrderService->>InventoryRepo: findById(productId)
+        InventoryRepo-->>OrderService: inventory
+        OrderService->>OrderService: validateStock(inventory, quantity)
+    end
+    
+    OrderService->>OrderRepo: save(order)
+    OrderRepo-->>OrderService: saved
+    OrderService-->>Service: order
+    Service-->>Controller: order
+    Controller-->>User: 201 Created
+```
+
+### 6.2 クラス図
+
+```mermaid
+classDiagram
+    class Order {
+        -id: OrderId
+        -userId: UserId
+        -items: OrderItem[]
+        -status: OrderStatus
+        +create(userId, items): Order
+        +addItem(product, quantity): void
+        +confirm(): void
+        +calculateTotal(): Money
+    }
+    
+    class OrderItem {
+        -productId: ProductId
+        -productName: string
+        -price: Money
+        -quantity: number
+        +getTotal(): Money
+    }
+    
+    class Money {
+        -amount: number
+        -currency: string
+        +add(other): Money
+        +multiply(factor): Money
+    }
+    
+    Order --> OrderItem : contains
+    OrderItem --> Money : uses
+```
+
+### 6.3 状態遷移図
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: create
+    PENDING --> CONFIRMED: confirm
+    PENDING --> CANCELLED: cancel
+    CONFIRMED --> SHIPPED: ship
+    SHIPPED --> DELIVERED: deliver
+    CONFIRMED --> CANCELLED: cancel
+```
+
+## 7. デプロイメント
+
+### 7.1 環境変数
+```env
+DATABASE_URL=postgresql://...
+REDIS_URL=redis://...
+API_KEY=...
+```
+
+### 7.2 依存関係
+- PostgreSQL: バージョン 14+
+- Redis: バージョン 6+
+- Node.js: バージョン 18+
+
+## 8. パフォーマンス考慮事項
+
+### 8.1 データベース
+- インデックス: userId, orderId に作成
+- N+1 問題の回避: 一括読み込みを実装
+
+### 8.2 キャッシュ戦略
+- 在庫情報はRedisにキャッシュ
+- TTL: 5分
+
+## 9. セキュリティ考慮事項
+
+### 9.1 認証・認可
+- JWT トークンで認証
+- ユーザーは自分の注文のみアクセス可能
+
+### 9.2 データ保護
+- 個人情報の暗号化
+- HTTPSの強制
+
+## 10. 変更履歴
+
+| 日付 | バージョン | 変更内容 | 担当者 |
+|------|-----------|---------|--------|
+| 2024-01-01 | 1.0 | 初版作成 | XXX |
+```
+
+---
+
+## 設計書の品質基準
+
+### 読みやすさ
+- [ ] 技術的でない人でも理解できる箇所がある
+- [ ] 専門用語の説明がある
+- [ ] 関連文書へのリンクがある
+
+### 完全性
+- [ ] すべての機能が記述されている
+- [ ] エッジケースが考慮されている
+- [ ] エラーハンドリングが明確
+
+### 実装可能
+- [ ] 具体的なコード例がある
+- [ ] テスト戦略が明確
+- [ ] 依存関係が明示されている
+
+### 保守性
+- [ ] 設計判断の理由が記述されている
+- [ ] 代替案が考慮されている
+- [ ] 将来の拡張性が考慮されている
+
+---
+
+## 設計書レビューチェックリスト
+
+### ドメイン駆動設計
+- [ ] エンティティ、値オブジェクト、ドメインサービスが明確に区別されている
+- [ ] 集約の境界が適切に定義されている
+- [ ] ユビキタス言語が一貫して使用されている
+- [ ] ビジネスルールがドメインモデルに実装されている
+
+### 実装
+- [ ] インターフェースが明確に定義されている
+- [ ] データフローが明確
+- [ ] エラーハンドリングが適切
+- [ ] テスト戦略が実装可能
+
+### アーキテクチャ
+- [ ] レイヤーの責務が明確
+- [ ] 依存性の方向が適切
+- [ ] スケーラビリティが考慮されている
+- [ ] セキュリティが考慮されている
+
+---
+
+## 参考リンク
+
+- [ドメイン駆動設計ガイド](./.cursor/rules/ddd-principles.mdc)
+- [テスト駆動開発ガイド](../test/tdd-principles.mdc)
+- [プロジェクト README](../README.md)
